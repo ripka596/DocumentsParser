@@ -1,0 +1,9 @@
+paddlepaddle >= 3.0.0 
+pip install paddlepaddle-gpu -i https://www.paddlepaddle.org.cn/packages/stable/cu129/ --extra-index-url https://pypi.org/simple
+paddleocr >= 3.7.0
+paddlex >= 3.7.2
+docling >= 2.150.1
+fastapi >= 0.163.1
+pydantic >= 2.14.3
+uvicorn >= 0.54.0
+starlette >= 1.10.0

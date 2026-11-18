@@ -1,0 +1,103 @@
+from fastapi import FastAPI, File, UploadFile, HTTPException, Query
+from typing import Literal
+import time, shutil, os, json, uvicorn
+from schemas import Metadata, ParseResponse
+from utils import parse_with_docling, parse_with_paddle, detect_lang, is_scanned_pdf, is_scanned_pptx
+
+
+RESULTS_DIR = "results"
+os.makedirs(RESULTS_DIR, exist_ok=True)
+
+app = FastAPI(title="Document Parsing Service")
+
+SOURCE_MAP = {
+            "pdf": "pdf_page",
+            "docx": "word_document",
+            "pptx": "presentation_slide",
+            "xlsx": "excel_sheet",
+            #"xls": "excel_sheet",
+            "png": "image",
+            "jpg": "image",
+            "jpeg": "image"
+        }
+
+
+@app.post("/parse", response_model=ParseResponse)
+def parse_document(
+    file: UploadFile = File(...),
+    engine: Literal["auto", "docling", "paddle"] = Query(
+        "auto",
+        description="Выбор парсера: auto (автоматически), docling или paddle"
+    ),
+    lang: Literal["auto", "ru", "en"] = Query(
+        "auto",
+        description="Язык: auto (определяется сам), ru или en"
+    )
+):
+    start_time = time.perf_counter()
+    temp_file_path = f"temp_{file.filename}"
+
+    with open(temp_file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    try:
+        ext = file.filename.split(".")[-1].lower()
+        if ext not in SOURCE_MAP:
+            raise HTTPException(status_code=400, detail=f"Формат .{ext} не поддерживается")
+        
+        source_type = SOURCE_MAP.get(ext, "unknown")
+        chosen_engine = engine
+
+        if chosen_engine == "auto":
+            if ext in ["png", "jpg", "jpeg"] or (ext == "pdf" and is_scanned_pdf(temp_file_path)) or (ext == "pptx" and is_scanned_pptx(temp_file_path)):
+                chosen_engine = "paddle"
+            else:
+                chosen_engine = "docling"
+
+        if chosen_engine == "docling":
+            parsed_data = parse_with_docling(temp_file_path)
+            
+            if engine == "auto" and ext in ["pdf", "pptx"] and len(parsed_data["markdown"].strip()) < 100:
+                print("Docling не нашёл текста, проверка через PaddleOCR")
+                parsed_data = parse_with_paddle(temp_file_path, lang=lang)
+                chosen_engine = "paddle"
+        elif chosen_engine == "paddle":
+            parsed_data = parse_with_paddle(temp_file_path, lang=lang)
+
+        final_lang = detect_lang(parsed_data["markdown"]) if lang == "auto" else lang
+
+        latency = round(time.perf_counter() - start_time, 3)
+
+        base_name = os.path.splitext(file.filename)[0]
+        sub_dir = os.path.join(RESULTS_DIR, source_type)
+        os.makedirs(sub_dir, exist_ok=True)
+        json_save_path = os.path.join(sub_dir,  f"{base_name}_{chosen_engine}.json")
+        md_save_path = os.path.join(sub_dir, f"{base_name}_{chosen_engine}.md")
+
+        response = ParseResponse(
+            markdown=parsed_data["markdown"],
+            tables_structure=parsed_data["tables"],
+            metadata=Metadata(
+                source_type=source_type,
+                filename=file.filename,
+                engine_used=chosen_engine,
+                language=final_lang,
+                latency_sec=latency,
+                page_number=1,
+                saved_to=json_save_path
+            )
+        )
+
+        with open(json_save_path, "w", encoding="utf-8") as f_json:
+            json.dump(response.model_dump(), f_json, ensure_ascii=False, indent=2)
+        with open(md_save_path, "w", encoding="utf-8") as f_md:
+            f_md.write(parsed_data["markdown"])
+
+        return response
+
+    finally:
+        if os.path.exists(temp_file_path):
+            os.remove(temp_file_path)
+
+if __name__ == "__main__":
+    uvicorn.run('main:app', app_dir="src", port=8000,  reload=True)
