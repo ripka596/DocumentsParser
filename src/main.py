@@ -22,6 +22,7 @@ SOURCE_MAP = {
         }
 
 
+
 @app.post("/parse", response_model=ParseResponse)
 def parse_document(
     file: UploadFile = File(...),
@@ -65,7 +66,6 @@ def parse_document(
             parsed_data = parse_with_paddle(temp_file_path, lang=lang)
 
         final_lang = detect_lang(parsed_data["markdown"]) if lang == "auto" else lang
-
         latency = round(time.perf_counter() - start_time, 3)
 
         base_name = os.path.splitext(file.filename)[0]

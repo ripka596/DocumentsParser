@@ -1,12 +1,18 @@
-from schemas import TableStructure
-from html_parser import *
+import pypdfium2 as pdfium, numpy as np, pandas as pd, cv2, gc
 
-import pypdfium2 as pdfium, cv2, numpy as np
+from io import StringIO
 from pptx import Presentation
+
 from docling.document_converter import DocumentConverter
+import paddle
 from paddleocr import PPStructureV3, PaddleOCR
+from schemas import TableStructure
+
 
 doc_converter = DocumentConverter()
+paddle_engines = {}
+ocr_engines = {}
+
 
 def create_structure_engine(lang: str) -> PPStructureV3:
     return PPStructureV3(
@@ -14,7 +20,7 @@ def create_structure_engine(lang: str) -> PPStructureV3:
         device="gpu",
         use_formula_recognition=False,
         use_seal_recognition=False,
-        text_det_unclip_ratio=1.4,
+        text_det_unclip_ratio=1.25,
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_textline_orientation=False
@@ -25,24 +31,17 @@ def create_ocr_engine(lang: str) -> PaddleOCR:
     return PaddleOCR(
         lang=lang,
         device="gpu",
-        text_det_box_thresh=0.3,
+        text_det_box_thresh=0.5,
+        text_det_unclip_ratio=1.68,
+        text_det_limit_side_len=1500,
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_textline_orientation=False
     )
 
 
-paddle_engines = {
-    "ru": create_structure_engine("ru")
-}
-
-ocr_engines = {
-    "ru": create_ocr_engine("ru")
-}
-
-
 def get_paddle_engine(lang: str) -> PPStructureV3:
-    """Выбор табличного движка для языка"""
+    """Выбор табличного движка"""
     target_lang = "ru" if lang == "auto" else lang
     if target_lang not in paddle_engines:
         paddle_engines[target_lang] = create_structure_engine(target_lang)
@@ -50,7 +49,7 @@ def get_paddle_engine(lang: str) -> PPStructureV3:
 
 
 def get_ocr_engine(lang: str) -> PaddleOCR:
-    """Выбор движка OCR для страниц без таблиц"""
+    """Выбор движка OCR"""
     target_lang = "ru" if lang == "auto" else lang
     if target_lang not in ocr_engines:
         ocr_engines[target_lang] = create_ocr_engine(target_lang)
@@ -122,100 +121,113 @@ def is_scanned_pptx(file_path: str) -> bool:
         return False
 
 
-def extract_images(file_path: str) -> list:
-    """Все изображения из презентации"""
-    prs = Presentation(file_path)
-    images = []
-    for slide in prs.slides:
-        for shape in slide.shapes:
-            try:
-                image_bytes = shape.image.blob
-                raw = np.frombuffer(image_bytes, dtype=np.uint8)
-                img = cv2.imdecode(raw, cv2.IMREAD_COLOR)
-                if img is not None:
-                    images.extend(slice_and_upscale(img))
-            except Exception:
-                continue
-    return images
+def prepare_images(img: np.ndarray) -> list:
+    """Подготовка изображений для OCR"""
+    if img is None:
+        return []
+    if img.shape[1] < 1800:
+        img = cv2.resize(img, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_LANCZOS4)
 
+    h, w = img.shape[:2]
+    step = int(w*1.2)
+    if h <= int(w*1.6):
+        return [img]
 
-def render_pdf_to_images(file_path: str, scale: float = 4.0) -> list:
-    """Рендер pdf в картинки"""
-    pdf = pdfium.PdfDocument(file_path)
-    images = []
-    for page in pdf:
-        page_w = page.get_width()
-        page_h = page.get_height()
-        if page_h > page_w * 1.8:
-            target_scale = min(scale, 1600 / max(1, page_w))
-        else:
-            target_scale = min(scale, 2000 / max(1, max(page_w, page_h)))
-
-        target_scale = max(1.0, target_scale)
-
-        bitmap = page.render(scale=target_scale)
-        pil_image = bitmap.to_pil()
-        img_bgr = cv2.cvtColor(np.array(pil_image), cv2.COLOR_RGB2BGR)
-        images.append(img_bgr)
-
-        bitmap.close()
-        pil_image.close()
-        page.close()
-    pdf.close()
-    return images
-
-
-def slice_and_upscale(img: np.ndarray) -> list:
-    """Режет слишком длинные изображения и увеличивает мелкие"""
-    height = img.shape[0]
-    width = img.shape[1]
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    row_stds = gray.std(axis=1)
 
     chunks = []
-    if height > width * 1.8:
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        row_stds = gray.std(axis=1)
-        target_chunk_h = int(width * 1.4)
-        y_start = 0
+    y = 0
+    while y < h:
+        if y + step >= h - 200:
+            chunks.append(img[y:h])
+            break
+        start = max(y + 200, y + step - 250)
+        end = min(h-10, y+step+250)
+        best_y = start + int(np.argmin(row_stds[start:end]))
+        chunks.append(img[y:best_y])
+        y = best_y
 
-        while y_start < height:
-            y_ideal = y_start + target_chunk_h
-            if y_ideal >= height - int(width * 0.3):
-                chunks.append(img[y_start:height])
-                break
+    return chunks
 
-            win_start = max(y_start + int(width * 0.5), y_ideal - 250)
-            win_end = min(height - 3, y_ideal + 250)
 
-            best_y = y_ideal
-            lowest_score = 999999.0
-            for y in range(win_start, win_end):
-                score = float(
-                    row_stds[y - 2] + row_stds[y - 1] + row_stds[y] + row_stds[y + 1] + row_stds[y + 2]
-                )
-                if score < lowest_score:
-                    lowest_score = score
-                    best_y = y
+def render_to_images(file_path: str) -> list:
+    """Рендер в список изображений"""
+    ext = file_path.lower().split(".")[-1]
+    images = []
 
-            chunks.append(img[y_start:best_y])
-            y_start = best_y
+    if ext == "pdf":
+        pdf = pdfium.PdfDocument(file_path)
+        page_w = page.get_width()
+        page_h = page.get_height()
+        if page_h > page_w * 1.42:
+            scale = min(3.0, 2000/max(1, page_w))
+        for page in pdf:
+            scale = min(2.5, 2000/max(1, max(page_w, page_h)))
+            
+            bitmap = page.render(scale=max(1.0, scale))
+            pil_image = bitmap.to_pil()
+            img = cv2.cvtColor(np.array(pil_image), cv2.COLOR_RGB2BGR)
+            images.extend(prepare_images(img))
+
+            bitmap.close()
+            pil_image.close()
+            page.close()
+        pdf.close()
+
+    elif ext == "pptx":
+        prs = Presentation(file_path)
+        for slide in prs.slides:
+            for shape in slide.shapes:
+                try:
+                    raw = np.frombuffer(shape.image.blob, dtype=np.uint8)
+                    img = cv2.imdecode(raw, cv2.IMREAD_COLOR)
+                    images.extend(prepare_images(img))
+                except Exception:
+                    continue
+
     else:
-        chunks.append(img)
+        raw = np.fromfile(file_path, dtype=np.uint8)
+        img = cv2.imdecode(raw, cv2.IMREAD_COLOR)
+        images.extend(prepare_images(img))
 
-    prepared = []
-    for chunk in chunks:
-        c_width = chunk.shape[1]
-        if c_width < 1200:
-            chunk = cv2.resize(chunk, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
-        prepared.append(chunk)
-    return prepared
+    return images
 
 
-def split_tall_image(file_path: str) -> list:
-    """Чтение изображение и подготовка кусков"""
-    raw = np.fromfile(file_path, dtype=np.uint8)
-    img = cv2.imdecode(raw, cv2.IMREAD_COLOR)
+def htmlTable_to_markdown(table: str) -> dict:
+    """Конвертация HTML таблицы в markdown"""
+    try:
+        df = pd.read_html(StringIO(table))[0].fillna("").astype(str)
 
-    return slice_and_upscale(img) if img is not None else []
+        if list(df.columns) == list(range(len(df.columns))) and not df.empty:
+            headers = df.iloc[0].tolist()
+            cells = df.iloc[1:].values.tolist()
+        else:
+            headers = [str(col) for col in df.columns]
+            cells = df.values.tolist()
+
+        headers = [h.replace("\n", " ").replace("|", "/").strip() for h in headers]
+        clean_cells = []
+        for row in cells:
+            clean_cells.append([c.replace("\n", " ").replace("|", "/").strip() for c in row])
+
+        md_lines = [
+            "| " + " | ".join(headers) + " |",
+            "| " + " | ".join(["---"]*len(headers)) + " |"
+            ]
+        
+        for row in clean_cells:
+            md_lines.append("| " + " | ".join(row) + " | ")
+
+        return {
+            "structure": TableStructure(headers=headers, cells=clean_cells, raw_html=table),
+            "markdown": "\n".join(md_lines)
+        }
+    except Exception:
+        return {
+            "structure": TableStructure(raw_html=table),
+            "markdown": table
+        }
 
 
 def parse_with_docling(file_path: str) -> dict:
@@ -226,12 +238,11 @@ def parse_with_docling(file_path: str) -> dict:
     tables_data = []
     for table in result.document.tables:
         df = table.export_to_dataframe(doc=result.document)
-        df = df.dropna(how="all").dropna(axis=1, how="all")
+        df = df.dropna(how="all").dropna(axis=1, how="all").replace([np.inf, -np.inf], "").fillna("").astype(str)
 
         if not df.empty:
-            headers = [clean_cell_value(col) for col in df.columns]
-            raw_cells = df.values.tolist()
-            cells = [[clean_cell_value(cell) for cell in row] for row in raw_cells]
+            headers = [str(col) for col in df.columns]
+            cells = df.values.tolist()
             tables_data.append(TableStructure(headers=headers, cells=cells))
 
     return {
@@ -245,44 +256,75 @@ def parse_with_paddle(file_path: str, lang: str = 'auto') -> dict:
     structure_engine = get_paddle_engine(lang)
     ocr_engine = get_ocr_engine(lang)
 
-    if file_path.lower().endswith(".pdf"):
-        raw_pages = render_pdf_to_images(file_path, scale=4.0)
-        pages = []
-        for page in raw_pages:
-            pages.extend(slice_and_upscale(page))
-    elif file_path.lower().endswith(".pptx"):
-        pages = extract_images(file_path)
-    else:
-        pages = split_tall_image(file_path)
-
+    pages = render_to_images(file_path)
     full_markdown_parts = []
     tables_data = []
 
-    for img in pages:
+    while pages:
+        img = pages.pop(0)
+        page_items = []
         results = structure_engine.predict(img)
+
         for res in results:
-            html_tables = extract_html_tables(res)
-            unique_htmls = list(dict.fromkeys(html_tables))
+            if not isinstance(res, dict):
+                continue
 
-            for html_str in unique_htmls:
-                parsed_table = htmlTable_to_markdown(html_str)
-                tables_data.append(parsed_table["table_structure"])
-                full_markdown_parts.append(parsed_table["markdown"])
+            table_y_coords = []
+            for item in res.get("layout_det_res", {}).get("boxes", []):
+                if isinstance(item, dict) and "table" in str(item.get("label", "")).lower():
+                    box = item.get("coordinate", [])
+                    if len(box) >= 4:
+                        cv2.rectangle(img, (int(box[0]), int(box[1])), (int(box[2]), int(box[3])), (255, 255, 255), -1)
+                        table_y_coords.append(int(box[1]))
 
-            if isinstance(res, dict) and "table_res_list" in res:
-                for table in res["table_res_list"]:
-                    if isinstance(table, dict) and "bbox" in table and table["bbox"] is not None:
-                        box = table["bbox"]
-                        if len(box) >= 4:
-                            x1, y1, x2, y2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
-                            cv2.rectangle(img, (x1, y1), (x2, y2), (255, 255, 255), -1)
+            tables_list = res.get("table_res_list", [])
+            for i in range(len(tables_list)):
+                table = tables_list[i]
+                if isinstance(table, dict) and table.get("pred_html"):
+                        parsed = htmlTable_to_markdown(table.get("pred_html"))
+                        tables_data.append(parsed["structure"])
+                        y_pos = table_y_coords[i] if i < len(table_y_coords) else 0
+                        page_items.append([y_pos, "\n" + parsed["markdown"] + "\n"])
 
         ocr_results = ocr_engine.predict(img)
-        texts = extract_plain_text(ocr_results)
-        if texts:
-            full_markdown_parts.append("\n".join(texts))
+        for res in ocr_results:
+            texts = res.get("rec_texts", [])
+            polys = res.get("rec_polys", [])
+            current_line = []
+            line_y = None
+
+            for i in range(len(texts)):
+                word = str(texts[i].strip())
+                if not word:
+                    continue
+                y = int(polys[i][0][1]) if i < len(polys) else 0
+
+                if line_y is None or abs(y-line_y) <= 20:
+                    current_line.append(word)
+                    if line_y is None:
+                        line_y = y
+                else:
+                    page_items.append([line_y, " ".join(current_line)])
+                    current_line = [word]
+                    line_y = y
+
+            if current_line:
+                page_items.append([line_y, " ".join(current_line)])
+
+        def get_y(item):
+            return item[0]
+        
+        page_items.sort(key=get_y)
+
+        page_text = "\n".join(text for _, text in page_items).strip()
+        if page_text:
+            full_markdown_parts.append(page_text)
+
+        del img, results, ocr_results
+        gc.collect()
+        paddle.device.cuda.empty_cache()
 
     return {
-        "markdown": "\n\n".join(full_markdown_parts).strip(),
+        "markdown": "\n\n".join(full_markdown_parts),
         "tables": tables_data
     }
