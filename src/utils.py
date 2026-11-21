@@ -4,14 +4,21 @@ from io import StringIO
 from pptx import Presentation
 
 from docling.document_converter import DocumentConverter
-import paddle
+import paddle, os, subprocess, ollama, shutil
 from paddleocr import PPStructureV3, PaddleOCR
 from schemas import TableStructure
+
+WSL_FALCON_DIR = "~/Falcon-Perception"
+WSL_FALCON_PYTHON = ".venv/bin/python"
+
+WSL_TELEOCR_DIR = "~/TeleOCR"
+WSL_TELEOCR_PYTHON = ".venv/bin/python"
 
 
 doc_converter = DocumentConverter()
 paddle_engines = {}
 ocr_engines = {}
+
 
 
 def create_structure_engine(lang: str) -> PPStructureV3:
@@ -328,4 +335,154 @@ def parse_with_paddle(file_path: str, lang: str = 'auto') -> dict:
     return {
         "markdown": "\n\n".join(full_markdown_parts),
         "tables": tables_data
+    }
+
+
+def win_to_wsl(path: str) -> str:
+    """Перевод win пути в wsl путь"""
+    abs_path = os.path.abspath(path)
+    drive = abs_path[0].lower()
+    rest = abs_path[2:].replace("\\", "/")
+    return f"/mnt/{drive}{rest}"
+
+
+def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct") -> dict:
+    """Парсинг через VLM в ollama"""
+    pages = render_to_images(filepath)
+    full_markdown_parts = []
+
+    prompt = (
+        "Перепиши весь текст и все таблицы с этого изображения в чистый Markdown. "
+        "Сохраняй исходный язык (русский/английский), ничего не придумывай и не добавляй комментариев от себя."
+    )
+
+    while pages:
+        img = pages.pop(0)
+        _, buffer = cv2.imencode(".png", img)
+
+        response = ollama.generate(
+            model=model,
+            prompt=prompt,
+            images=[buffer.tobytes()]
+        )
+        page_text = response["response"].strip()
+        if page_text:
+            full_markdown_parts.append(page_text)
+
+    ollama.generate(model=model, keep_alive=0)
+    return {
+        "markdown": "\n\n".join(full_markdown_parts),
+        "tables": []
+    }
+
+
+def parse_with_falcon(filepath: str, use_layout: bool = False) -> dict:
+    """Парсинг через Falcon-Perception"""
+    pages = render_to_images(filepath)
+    full_markdown_parts = []
+    temp_img = "temp_falcon_page.png"
+    temp_out = "temp_falcon_out"
+    wsl_img= win_to_wsl(temp_img)
+    wsl_out = win_to_wsl(temp_out)
+    task_flag = "--task ocr_layout" if use_layout else ""
+
+    try:
+        while pages:
+            img = pages.pop(0)
+            cv2.imwrite(temp_img, img)
+
+            cmd = [
+                "wsl", "bash", "-c",
+                f'cd {WSL_FALCON_DIR} && {WSL_FALCON_PYTHON} demo/ocr_single.py --image "{wsl_img}" --out-dir "{wsl_out}" --dtype bfloat16 --flex-attn-safe --no-cudagraph {task_flag}'
+            ]
+
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace"
+            )
+
+            if result.returncode != 0:
+                print("Ошибка Falcon-Perception: ", result.stderr)
+                continue
+
+            md_path = os.path.join(temp_out, "result.md")
+            if os.path.exists(md_path):
+                with open(md_path, "r", encoding="utf-8") as f:
+                    page_text = f.read().strip()
+            os.remove(md_path)
+            if page_text:
+                full_markdown_parts.append(page_text)
+
+    finally:
+        if os.path.exists(temp_img):
+            os.remove(temp_img)
+        shutil.rmtree(temp_out, ignore_errors=True)
+
+    return {
+        "markdown": "\n\n".join(full_markdown_parts),
+        "tables": []
+    }
+
+
+def parse_with_teleocr(filepath: str, layout_mode: str = "Detection") -> dict:
+    """Парсинг через TeleOCR ("Detection" or "Segmentation")"""
+    pages = render_to_images(filepath)
+    temp_in = "temp_teleocr_in"
+    temp_out = "temp_teleocr_out"
+    os.makedirs(temp_in, exist_ok=True)
+    os.makedirs(temp_out, exist_ok=True)
+
+    full_markdown_parts = []
+    try:
+        for i in range(len(pages)):
+            img_path = os.path.join(temp_in, f"page_{i+1:04d}.png")
+            cv2.imwrite(img_path, pages[i])
+
+        wsl_in = win_to_wsl(temp_in)
+        wsl_out = win_to_wsl(temp_out)
+
+        cmd = [
+            "wsl", "bash", "-c",
+            f'cd {WSL_TELEOCR_DIR} && {WSL_TELEOCR_PYTHON} infer.py '
+            f'--image_sub_path "{wsl_in}" '
+            f'--result_save_path "{wsl_out}" '
+            f'--use_async --override '
+            f'model_path="StarDoc-AI/TeleOCR" '
+            f'BACKEND="vllm-async-engine" '
+            f'LAYOUT_MODE="{layout_mode}" '
+            f'GPU_MEMORY_UTILIZATION=0.75'
+        ]
+        results = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace"
+            )
+        if results.returncode != 0 :
+            print("Ошибка TeleOCR: ", results.stderr)
+
+        md_files = []
+        for root, _, files in os.walk(temp_out):
+            for fname in files:
+                if fname.endswith(".md"):
+                    md_files.append(os.path.join(root, fname))
+        md_files.sort()
+
+        for md_path in md_files:
+            with open(md_path, "r", encoding="utf-8") as f:
+                text = f.read().strip()
+                if text:
+                    full_markdown_parts.append(text)
+
+    finally:
+        shutil.rmtree(temp_in, ignore_errors=True)
+        shutil.rmtree(temp_out, ignore_errors=True)
+
+    return {
+        "markdown": "\n\n".join(full_markdown_parts),
+        "tables": []
     }
