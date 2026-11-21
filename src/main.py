@@ -2,7 +2,7 @@ from fastapi import FastAPI, File, UploadFile, HTTPException, Query
 from typing import Literal
 import time, shutil, os, json, uvicorn
 from schemas import Metadata, ParseResponse
-from utils import parse_with_docling, parse_with_paddle, detect_lang, is_scanned_pdf, is_scanned_pptx
+from utils import parse_with_docling, parse_with_paddle, detect_lang, is_scanned_pdf, is_scanned_pptx, parse_with_ollama, parse_with_falcon, parse_with_teleocr
 
 
 RESULTS_DIR = "results"
@@ -21,14 +21,15 @@ SOURCE_MAP = {
             "jpeg": "image"
         }
 
+OLLAMA_MODEL = "Qwen3-VL-4B-Instruct:Q8_0"
 
 
 @app.post("/parse", response_model=ParseResponse)
 def parse_document(
     file: UploadFile = File(...),
-    engine: Literal["auto", "docling", "paddle"] = Query(
+    engine: Literal["auto", "docling", "paddle", "ollama", "falcon", "teleocr"] = Query(
         "auto",
-        description="Выбор парсера: auto (автоматически), docling или paddle"
+        description="Выбор парсера: auto (автоматически)"
     ),
     lang: Literal["auto", "ru", "en"] = Query(
         "auto",
@@ -64,6 +65,12 @@ def parse_document(
                 chosen_engine = "paddle"
         elif chosen_engine == "paddle":
             parsed_data = parse_with_paddle(temp_file_path, lang=lang)
+        elif chosen_engine == "ollama":
+            parsed_data = parse_with_ollama(temp_file_path, model=OLLAMA_MODEL)
+        elif chosen_engine == "falcon":
+            parsed_data = parse_with_falcon(temp_file_path)
+        elif chosen_engine == "teleocr":
+            parsed_data = parse_with_teleocr(temp_file_path)    
 
         final_lang = detect_lang(parsed_data["markdown"]) if lang == "auto" else lang
         latency = round(time.perf_counter() - start_time, 3)
@@ -100,4 +107,4 @@ def parse_document(
             os.remove(temp_file_path)
 
 if __name__ == "__main__":
-    uvicorn.run('main:app', app_dir="src", port=8000,  reload=True)
+    uvicorn.run('main:app', app_dir="src", port=8000, reload=True, reload_dirs=["src"])
