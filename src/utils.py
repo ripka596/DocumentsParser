@@ -125,8 +125,6 @@ def prepare_images(img: np.ndarray) -> list:
     """Подготовка изображений для OCR"""
     if img is None:
         return []
-    if img.shape[1] < 1800:
-        img = cv2.resize(img, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_LANCZOS4)
 
     h, w = img.shape[:2]
     step = int(w*1.2)
@@ -158,12 +156,13 @@ def render_to_images(file_path: str) -> list:
 
     if ext == "pdf":
         pdf = pdfium.PdfDocument(file_path)
-        page_w = page.get_width()
-        page_h = page.get_height()
-        if page_h > page_w * 1.42:
-            scale = min(3.0, 2000/max(1, page_w))
         for page in pdf:
-            scale = min(2.5, 2000/max(1, max(page_w, page_h)))
+            page_w = page.get_width()
+            page_h = page.get_height()
+            if page_h > page_w * 1.42:
+                scale = min(3.0, 2000/max(1, page_w))
+            else:
+                scale = min(2.5, 2000/max(1, max(page_w, page_h)))
             
             bitmap = page.render(scale=max(1.0, scale))
             pil_image = bitmap.to_pil()
@@ -262,6 +261,8 @@ def parse_with_paddle(file_path: str, lang: str = 'auto') -> dict:
 
     while pages:
         img = pages.pop(0)
+        if img.shape[1] < 1800:
+            img = cv2.resize(img, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_LANCZOS4)
         page_items = []
         results = structure_engine.predict(img)
 
