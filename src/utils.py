@@ -13,12 +13,13 @@ WSL_FALCON_PYTHON = ".venv/bin/python"
 
 WSL_TELEOCR_DIR = "~/TeleOCR"
 WSL_TELEOCR_PYTHON = ".venv/bin/python"
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+FALCON = os.path.join(CURRENT_DIR, "falcon.py")
 
 
 doc_converter = DocumentConverter()
 paddle_engines = {}
 ocr_engines = {}
-
 
 
 def create_structure_engine(lang: str) -> PPStructureV3:
@@ -134,8 +135,8 @@ def prepare_images(img: np.ndarray) -> list:
         return []
 
     h, w = img.shape[:2]
-    step = int(w*1.2)
-    if h <= int(w*1.6):
+    step = int(w*0.8)
+    if h <= int(w*1.5):
         return [img]
 
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -379,46 +380,46 @@ def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct") -> dic
 def parse_with_falcon(filepath: str, use_layout: bool = False) -> dict:
     """Парсинг через Falcon-Perception"""
     pages = render_to_images(filepath)
-    full_markdown_parts = []
-    temp_img = "temp_falcon_page.png"
+    temp_in = "temp_falcon_in"
     temp_out = "temp_falcon_out"
-    wsl_img= win_to_wsl(temp_img)
-    wsl_out = win_to_wsl(temp_out)
-    task_flag = "--task ocr_layout" if use_layout else ""
+    os.makedirs(temp_in, exist_ok=True)
+    os.makedirs(temp_out, exist_ok=True)
 
+    runner = win_to_wsl(FALCON)
+    full_markdown_parts = []
     try:
-        while pages:
-            img = pages.pop(0)
-            cv2.imwrite(temp_img, img)
+        for i in range(len(pages)):
+            if pages[i].shape[1] > 1024:
+                scale = 1024 / pages[i].shape[1]
+                pages[i] = cv2.resize(pages[i], None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
 
-            cmd = [
-                "wsl", "bash", "-c",
-                f'cd {WSL_FALCON_DIR} && {WSL_FALCON_PYTHON} demo/ocr_single.py --image "{wsl_img}" --out-dir "{wsl_out}" --dtype bfloat16 --flex-attn-safe --no-cudagraph {task_flag}'
-            ]
+            img_path = os.path.join(temp_in, f"page_{i+1:04d}.png")
+            cv2.imwrite(img_path, pages[i])
 
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace"
-            )
+        wsl_in = win_to_wsl(temp_in)
+        wsl_out = win_to_wsl(temp_out)
+        task_flag = "--task ocr_layout" if use_layout else ""
 
-            if result.returncode != 0:
-                print("Ошибка Falcon-Perception: ", result.stderr)
-                continue
+        cmd = [
+            "wsl", "bash", "-c",
+            f'cd {WSL_FALCON_DIR} && {WSL_FALCON_PYTHON} -u "{runner}" '
+            f'--image-dir "{wsl_in}" --out-dir "{wsl_out}" --dtype bfloat16 '
+            f'--flex-attn-safe --cudagraph --compile {task_flag}'
+        ]
 
-            md_path = os.path.join(temp_out, "result.md")
-            if os.path.exists(md_path):
-                with open(md_path, "r", encoding="utf-8") as f:
-                    page_text = f.read().strip()
-            os.remove(md_path)
-            if page_text:
-                full_markdown_parts.append(page_text)
+        result = subprocess.run(cmd)
+
+        if result.returncode != 0:
+            print("Ошибка Falcon-Perception: ", result.stderr)
+
+        md_path = os.path.join(temp_out, "result.md")
+        if os.path.exists(md_path):
+            with open(md_path, "r", encoding="utf-8") as f:
+                full_markdown_parts.append(f.read().strip())
+
 
     finally:
-        if os.path.exists(temp_img):
-            os.remove(temp_img)
+        shutil.rmtree(temp_in, ignore_errors=True)
         shutil.rmtree(temp_out, ignore_errors=True)
 
     return {
