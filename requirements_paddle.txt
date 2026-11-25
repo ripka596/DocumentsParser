@@ -1,0 +1,6 @@
+--extra-index-url https://www.paddlepaddle.org.cn/packages/stable/cu126/
+paddlepaddle-gpu
+paddleocr[doc-parser]
+pandas
+lxml
+opencv-contrib-python-headless

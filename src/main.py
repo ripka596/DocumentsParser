@@ -2,7 +2,13 @@ from fastapi import FastAPI, File, UploadFile, HTTPException, Query
 from typing import Literal
 import time, shutil, os, json, uvicorn
 from schemas import Metadata, ParseResponse
-from utils import parse_with_docling, parse_with_paddle, detect_lang, is_scanned_pdf, is_scanned_pptx, parse_with_ollama, parse_with_falcon, parse_with_teleocr
+from common import detect_lang, is_scanned_pdf, is_scanned_pptx
+
+from parsers.docling.runner import parse_with_docling, unload as unload_docling
+from parsers.paddle.PaddleOCR import parse_with_paddle, unload as unload_paddle
+from parsers.falcon.runner import parse_with_falcon, unload as unload_falcon
+from parsers.ollama.runner import parse_with_ollama, unload as unload_ollama
+from parsers.teleocr.TeleOCR import parse_with_teleocr, unload as unload_teleocr
 
 
 RESULTS_DIR = "results"
@@ -15,13 +21,30 @@ SOURCE_MAP = {
             "docx": "word_document",
             "pptx": "presentation_slide",
             "xlsx": "excel_sheet",
-            #"xls": "excel_sheet",
             "png": "image",
             "jpg": "image",
             "jpeg": "image"
         }
 
 OLLAMA_MODEL = "Qwen3-VL-4B-Instruct:Q8_0"
+
+def unload_all(exclude: str = None):
+    if exclude != "docling":
+        unload_docling()
+    if exclude != "falcon":
+        unload_falcon()
+    if exclude != "ollama":
+        unload_ollama()
+    if exclude != "paddle":
+        unload_paddle()
+    if exclude != "teleocr":
+        unload_teleocr()
+        
+@app.post("/unload")
+def unload_models():
+    """Выгрузка всех моделей"""
+    unload_all()
+    return {"status": "ok", "message": "Все модели выгружены из GPU"}
 
 
 @app.post("/parse", response_model=ParseResponse)
@@ -55,6 +78,8 @@ def parse_document(
                 chosen_engine = "paddle"
             else:
                 chosen_engine = "docling"
+
+        unload_all(exclude=chosen_engine) 
 
         if chosen_engine == "docling":
             parsed_data = parse_with_docling(temp_file_path)
@@ -107,4 +132,4 @@ def parse_document(
             os.remove(temp_file_path)
 
 if __name__ == "__main__":
-    uvicorn.run('main:app', app_dir="src", port=8000, reload=True, reload_dirs=["src"])
+    uvicorn.run('main:app', app_dir="src", port=8000, reload=True, reload_dirs=["src"], reload_excludes=["src/parsers/paddle/.venv_paddle"])
