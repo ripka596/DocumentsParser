@@ -26,19 +26,21 @@ SOURCE_MAP = {
             "jpeg": "image"
         }
 
+UNLOADERS = {
+    "docling": unload_docling,
+    "paddle": unload_paddle,
+    "falcon": unload_falcon,
+    "ollama": unload_ollama,
+    "teleocr": unload_teleocr
+}
+
 OLLAMA_MODEL = "Qwen3-VL-4B-Instruct:Q8_0"
 
 def unload_all(exclude: str = None):
-    if exclude != "docling":
-        unload_docling()
-    if exclude != "falcon":
-        unload_falcon()
-    if exclude != "ollama":
-        unload_ollama()
-    if exclude != "paddle":
-        unload_paddle()
-    if exclude != "teleocr":
-        unload_teleocr()
+    for name, fn in UNLOADERS.items():
+        if name != exclude:
+            fn()
+
         
 @app.post("/unload")
 def unload_models():
@@ -81,21 +83,27 @@ def parse_document(
 
         unload_all(exclude=chosen_engine) 
 
-        if chosen_engine == "docling":
-            parsed_data = parse_with_docling(temp_file_path)
+        match chosen_engine:
+            case "docling":
+                parsed_data = parse_with_docling(temp_file_path)
             
-            if engine == "auto" and ext in ["pdf", "pptx"] and len(parsed_data["markdown"].strip()) < 100:
-                print("Docling не нашёл текста, проверка через PaddleOCR")
+                if engine == "auto" and ext in ["pdf", "pptx"] and len(parsed_data["markdown"].strip()) < 100: 
+                    print("Docling не нашёл текста, проверка через PaddleOCR")
+                    unload_docling()
+                    parsed_data = parse_with_paddle(temp_file_path, lang=lang)
+                    chosen_engine = "paddle"
+
+            case "paddle":
                 parsed_data = parse_with_paddle(temp_file_path, lang=lang)
-                chosen_engine = "paddle"
-        elif chosen_engine == "paddle":
-            parsed_data = parse_with_paddle(temp_file_path, lang=lang)
-        elif chosen_engine == "ollama":
-            parsed_data = parse_with_ollama(temp_file_path, model=OLLAMA_MODEL)
-        elif chosen_engine == "falcon":
-            parsed_data = parse_with_falcon(temp_file_path)
-        elif chosen_engine == "teleocr":
-            parsed_data = parse_with_teleocr(temp_file_path)    
+
+            case "ollama":
+                parsed_data = parse_with_ollama(temp_file_path, model=OLLAMA_MODEL)
+
+            case "falcon":
+                parsed_data = parse_with_falcon(temp_file_path)
+
+            case "teleocr":
+                parsed_data = parse_with_teleocr(temp_file_path)    
 
         final_lang = detect_lang(parsed_data["markdown"]) if lang == "auto" else lang
         latency = round(time.perf_counter() - start_time, 3)
@@ -108,6 +116,7 @@ def parse_document(
 
         response = ParseResponse(
             markdown=parsed_data["markdown"],
+            pages=parsed_data["pages"],
             tables_structure=parsed_data["tables"],
             metadata=Metadata(
                 source_type=source_type,
@@ -115,7 +124,7 @@ def parse_document(
                 engine_used=chosen_engine,
                 language=final_lang,
                 latency_sec=latency,
-                page_number=1,
+                pages_count=len(parsed_data["pages"]),
                 saved_to=json_save_path
             )
         )

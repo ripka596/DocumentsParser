@@ -1,6 +1,6 @@
 import pypdfium2 as pdfium, numpy as np, cv2, pandas as pd, re
 from io import StringIO
-from schemas import TableStructure
+from schemas import TableStructure, PageContent
 from pptx import Presentation
 
 
@@ -69,10 +69,18 @@ def is_scanned_pptx(file_path: str) -> bool:
         return False
 
 
-def prepare_images(img: np.ndarray) -> list:
+def prepare_images(img: np.ndarray, max_width: int=0, min_width: int=0) -> list:
     """Подготовка изображений для OCR"""
     if img is None:
         return []
+
+    w = img.shape[1]
+    if max_width and w > max_width:
+        scale = max_width / w
+        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    elif min_width and w < min_width:
+        scale = min(2.0, min_width / w)
+        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_LANCZOS4)
 
     h, w = img.shape[:2]
     step = int(w*0.8)
@@ -100,25 +108,22 @@ def prepare_images(img: np.ndarray) -> list:
     return chunks
 
 
-def render_to_images(file_path: str) -> list:
-    """Рендер в список изображений"""
+def render_to_images(file_path: str, max_width: int=2000, min_width: int=0) -> list:
+    """Рендер в список: номер страницы, изображение"""
     ext = file_path.lower().split(".")[-1]
     images = []
 
     if ext == "pdf":
         pdf = pdfium.PdfDocument(file_path)
-        for page in pdf:
+        for page_num, page in enumerate(pdf, start=1):
             page_w = page.get_width()
-            page_h = page.get_height()
-            if page_h > page_w * 1.42:
-                scale = min(3.0, 2000/max(1, page_w))
-            else:
-                scale = min(2.5, 2000/max(1, max(page_w, page_h)))
-            
-            bitmap = page.render(scale=max(1.0, scale))
+            scale = max(0.25, min(3.0, max_width / max(1, page_w)))
+            bitmap = page.render(scale=scale)
             pil_image = bitmap.to_pil()
             img = cv2.cvtColor(np.array(pil_image), cv2.COLOR_RGB2BGR)
-            images.extend(prepare_images(img))
+
+            for chunk in prepare_images(img):
+                images.append((page_num, chunk))
 
             bitmap.close()
             pil_image.close()
@@ -127,19 +132,24 @@ def render_to_images(file_path: str) -> list:
 
     elif ext == "pptx":
         prs = Presentation(file_path)
-        for slide in prs.slides:
+        for slide_num, slide in enumerate(prs.slides, start=1):
             for shape in slide.shapes:
                 try:
                     raw = np.frombuffer(shape.image.blob, dtype=np.uint8)
                     img = cv2.imdecode(raw, cv2.IMREAD_COLOR)
-                    images.extend(prepare_images(img))
+
+                    for chunk in prepare_images(img, max_width=max_width, min_width=min_width):
+                        images.append((slide_num, chunk))
+
                 except Exception:
                     continue
 
     else:
         raw = np.fromfile(file_path, dtype=np.uint8)
         img = cv2.imdecode(raw, cv2.IMREAD_COLOR)
-        images.extend(prepare_images(img))
+
+        for chunk in prepare_images(img, max_width=max_width, min_width=min_width):
+            images.append((1, chunk))
 
     return images
 
@@ -194,3 +204,33 @@ def extract_html(text: str) -> dict:
         "markdown": text.strip(),
         "tables": tables_data
     }
+
+
+def merge_results(results: list, parse_html: bool=True, parsed_tables: list = None):
+    """Сбор всех результатов по номерам страниц"""
+    grouped = {}
+    for page_num, text in results:
+        text = text.strip()
+        if text:
+            grouped.setdefault(page_num, []).append(text)
+
+    pages = []
+    tables = list(parsed_tables) if parsed_tables else []
+    md_parts = []
+
+    for page_num in sorted(grouped):
+        page_text = "\n\n".join(grouped[page_num])
+
+        if parse_html:
+            parsed = extract_html(page_text)
+            page_text = parsed["markdown"]
+            tables.extend(parsed["tables"])
+
+        pages.append(PageContent(page_number=page_num, markdown=page_text))
+        md_parts.append(f"<!-- page: {page_num} -->\n{page_text}")
+
+    return {
+        "markdown": "\n\n".join(md_parts),
+        "pages": pages,
+        "tables": tables
+    }        

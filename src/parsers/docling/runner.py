@@ -1,4 +1,4 @@
-from common import render_to_images
+from common import merge_results
 from schemas import TableStructure
 import numpy as np, gc, torch
 from docling.document_converter import DocumentConverter, PdfFormatOption, ImageFormatOption
@@ -16,7 +16,7 @@ def get_converter() -> DocumentConverter:
     global doc_converter
     if doc_converter is None:
         pipeline_options = PdfPipelineOptions()
-        pipeline_options.do_ocr = True
+        pipeline_options.do_ocr = False
         pipeline_options.do_table_structure = True
         pipeline_options.accelerator_options = AcceleratorOptions(device=AcceleratorDevice.CUDA)
         pipeline_options.ocr_options = EasyOcrOptions(lang=["ru", "en"])
@@ -36,7 +36,7 @@ def unload():
     if doc_converter is not None:
         del doc_converter
         doc_converter = None
-        gc.collect
+        gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         print("Docling выгружен из памяти")
@@ -46,7 +46,6 @@ def parse_with_docling(file_path: str) -> dict:
     """Парсинг через Docling"""
     converter = get_converter()
     result = converter.convert(file_path)
-    md_text = result.document.export_to_markdown()
 
     tables_data = []
     for table in result.document.tables:
@@ -58,7 +57,14 @@ def parse_with_docling(file_path: str) -> dict:
             cells = df.values.tolist()
             tables_data.append(TableStructure(headers=headers, cells=cells))
 
-    return {
-        "markdown": md_text,
-        "tables": tables_data
-    }
+    chunk_results = []
+    if result.document.pages:
+        try:
+            for page_num in sorted(result.document.pages):
+                chunk_results.append((page_num, result.document.export_to_markdown()))
+        except TypeError:
+            chunk_results.append((1, result.document.export_to_markdown()))
+    else: 
+        chunk_results.append((1, result.document.export_to_markdown()))
+
+    return merge_results(chunk_results, parse_html=False, parsed_tables=tables_data)

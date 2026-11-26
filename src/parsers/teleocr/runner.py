@@ -15,7 +15,7 @@ def main():
         "GPU_MEMORY_UTILIZATION=0.75"
     ])
 
-    print("__TELEOCR_READY__", flush=True)
+    print("__READY__", flush=True)
 
     for line in sys.stdin:
         line = line.strip()
