@@ -47,10 +47,10 @@ def unload():
 def parse_with_falcon(filepath: str, use_layout: bool=False, batch_size: int = 6) -> dict:
     """Парсинг через FalconOCR"""
     engine = get_engine()
-    pages = render_to_images(filepath, max_width=1024)
+    pages = render_to_images(filepath, max_width=1536)
 
     page_nums = [page_num for page_num, _ in pages]
-    pil_images = []
+    pil_images = [Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)) for _, img in pages]
 
     chunk_results = []
     for i in range(0, len(pil_images), batch_size):
