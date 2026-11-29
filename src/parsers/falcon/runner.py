@@ -44,7 +44,7 @@ def unload():
 
 
 @torch.inference_mode()
-def parse_with_falcon(filepath: str, use_layout: bool=False, batch_size: int = 6) -> dict:
+def parse_with_falcon(filepath: str, use_layout: bool=False, batch_size: int = 8) -> dict:
     """Парсинг через FalconOCR"""
     engine = get_engine()
     pages = render_to_images(filepath, max_width=1536)

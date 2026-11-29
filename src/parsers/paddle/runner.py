@@ -33,6 +33,7 @@ def get_ocr_engine(lang: str) -> PaddleOCR:
         text_det_box_thresh=0.5,
         text_det_unclip_ratio=1.68,
         text_det_limit_side_len=1500,
+        text_recognition_batch_size=16,
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_textline_orientation=False
@@ -40,7 +41,7 @@ def get_ocr_engine(lang: str) -> PaddleOCR:
     return ocr_engines[target_lang]
 
 
-def parse_with_paddle(image_dir: str, out_dir: str, lang: str = 'auto'):
+def parse_with_paddle(image_dir: str, out_dir: str, lang: str = 'auto', batch_size: int = 4):
     """Парсинг через Paddle"""
     structure_engine = get_paddle_engine(lang)
     ocr_engine = get_ocr_engine(lang)
@@ -52,47 +53,60 @@ def parse_with_paddle(image_dir: str, out_dir: str, lang: str = 'auto'):
 
     pages_data = []
 
-    for img_path in image_files:
-        img = cv2.imread(str(img_path))
-        if img is None:
+    def sorting(item):
+        return item[0]
+
+    
+    for start in range(0, len(image_files), batch_size):
+        batch_files = image_files[start:start+batch_size]
+        batch_imgs = []
+        valid_files = []
+
+        for img_path in batch_files:
+            img = cv2.imread(str(img_path))
+        
+            if img is not None:
+                batch_imgs.append(img)
+                valid_files.append(img_path)
+
+        if not batch_imgs:
             continue
 
-        page_items = []
-        results = structure_engine.predict(img)
+        batch_items = []
+        results = list(structure_engine.predict(batch_imgs))
 
-        for res in results:
-            if not isinstance(res, dict):
-                continue
+        for img, res in zip(batch_imgs, results):
+            page_items = []
+            if isinstance(res, dict):
 
-            table_y_coords = []
-            for item in res.get("layout_det_res", {}).get("boxes", []):
-                if isinstance(item, dict) and str(item.get("label", "")).lower() == "table":
-                    box = item.get("coordinate", [])
-                    if len(box) >= 4:
-                        cv2.rectangle(img, (int(box[0]), int(box[1])), (int(box[2]), int(box[3])), (255, 255, 255), -1)
-                        table_y_coords.append(int(box[1]))
+                table_y_coords = []
+                for item in res.get("layout_det_res", {}).get("boxes", []):
+                    if isinstance(item, dict) and str(item.get("label", "")).lower() == "table":
+                        box = item.get("coordinate", [])
+                        if len(box) >= 4:
+                            cv2.rectangle(img, (int(box[0]), int(box[1])), (int(box[2]), int(box[3])), (255, 255, 255), -1)
+                            table_y_coords.append(int(box[1]))
 
-            tables_list = res.get("table_res_list", [])
-            for i in range(len(tables_list)):
-                table = tables_list[i]
-                if isinstance(table, dict) and table.get("pred_html"):
-                        y_pos = table_y_coords[i] if i < len(table_y_coords) else 0
-                        page_items.append((y_pos, "table", table["pred_html"]))
 
-        ocr_results = ocr_engine.predict(img)
+                tables_list = res.get("table_res_list", [])
+                for i, table in enumerate(tables_list):
+                    if isinstance(table, dict) and table.get("pred_html"):
+                            y_pos = table_y_coords[i] if i < len(table_y_coords) else 0
+                            page_items.append((y_pos, "table", table["pred_html"]))
         
-        def sorting(item):
-            return item[0]
+            batch_items.append(page_items)
+
+
+        ocr_results = list(ocr_engine.predict(batch_imgs))
         
-        for res in ocr_results:
+        for img_path, page_items. res in zip(valid_files, batch_items, ocr_results):
             texts = res.get("rec_texts", [])
             polys = res.get("rec_polys", [])
-
             boxes = []
             
             for text, poly in zip(texts, polys):
                 word = str(text).strip()
-                if not word:
+                if not word or not len(poly):
                     continue
                 xs = [int(p[0]) for p in poly]
                 ys = [int(p[1]) for p in poly]
@@ -133,9 +147,8 @@ def parse_with_paddle(image_dir: str, out_dir: str, lang: str = 'auto'):
                 "items": [{"type": t, "content": c} for _, t, c in page_items]
             })
 
-        del img, results, ocr_results
-        gc.collect()
-        paddle.device.cuda.empty_cache()
+    gc.collect()
+    paddle.device.cuda.empty_cache()
 
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)

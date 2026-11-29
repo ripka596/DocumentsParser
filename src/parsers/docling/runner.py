@@ -20,6 +20,8 @@ def get_converter() -> DocumentConverter:
         pipeline_options.do_table_structure = True
         pipeline_options.accelerator_options = AcceleratorOptions(device=AcceleratorDevice.CUDA)
         pipeline_options.ocr_options = EasyOcrOptions(lang=["ru", "en"])
+        pipeline_options.layout_batch_size = 16
+        pipeline_options.table_batch_size = 16
 
         doc_converter = DocumentConverter(
             format_options={

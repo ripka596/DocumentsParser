@@ -107,7 +107,7 @@ def parse_document(
                 parsed_data = parse_with_ollama(temp_file_path, model=QWEN3VL)
 
             case "qwen3.6-35B":
-                parsed_data = parse_with_ollama(temp_file_path, model=QWEN3_6_35B, think=False)
+                parsed_data = parse_with_ollama(temp_file_path, model=QWEN3_6_35B, think=False, max_workers=1)
 
             case "falcon":
                 parsed_data = parse_with_falcon(temp_file_path)
