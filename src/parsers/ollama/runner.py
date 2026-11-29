@@ -16,7 +16,7 @@ def unload():
         last_model = None
 
 
-def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct:Q8_0", think: bool | None = None, max_workers: int = 8) -> dict:
+def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct:Q8_0", think: bool | None = None, max_workers: int = 1) -> dict:
     """Парсинг через VLM в ollama"""
     global last_model
     if last_model is not None and last_model != model:
@@ -25,10 +25,10 @@ def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct:Q8_0", t
     
     pages = render_to_images(filepath, max_width=1280)
     prompt = (
-        "Перепиши весь текст и все таблицы с этого изображения в чистый Markdown. "
-        "Сохраняй исходный язык (русский/английский), ничего не придумывай, не добавляй комментариев от себя и не форматируй это в markdown."
+    "Извлеки весь текст и таблицы с изображения в Markdown: таблицы оформляй с | по краям и одинаковым числом столбцов в каждой строке (пустые ячейки пиши как | |). "
+    "Сохраняй исходный язык, ничего не придумывай, не добавляй комментариев и не оборачивай ответ в ```."
     )
-
+    
     def parse_page(item):
         page_num, img = item
         _, buffer = cv2.imencode(".png", img)
@@ -36,7 +36,12 @@ def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct:Q8_0", t
                     model=model,
                     prompt=prompt,
                     images=[buffer.tobytes()],
-                    think=think
+                    think=think,
+                    options={
+                        "num_predict": 4096,
+                        "num_ctx": 8192,
+                        "repeat_penalty": 1.1
+                    }
                 )
         return (page_num, response["response"])
     

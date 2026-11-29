@@ -14,6 +14,7 @@ def get_paddle_engine(lang: str) -> PPStructureV3:
         lang=target_lang,
         device="gpu",
         use_formula_recognition=False,
+        text_det_limit_side_len=1500,
         use_seal_recognition=False,
         text_det_unclip_ratio=1.25,
         use_doc_orientation_classify=False,
@@ -99,7 +100,7 @@ def parse_with_paddle(image_dir: str, out_dir: str, lang: str = 'auto', batch_si
 
         ocr_results = list(ocr_engine.predict(batch_imgs))
         
-        for img_path, page_items. res in zip(valid_files, batch_items, ocr_results):
+        for img_path, page_items, res in zip(valid_files, batch_items, ocr_results):
             texts = res.get("rec_texts", [])
             polys = res.get("rec_polys", [])
             boxes = []
@@ -139,13 +140,12 @@ def parse_with_paddle(image_dir: str, out_dir: str, lang: str = 'auto', batch_si
                 text_line = " ".join(w for _, w in line)
                 page_items.append((line_y, "text", text_line))
 
-        
-        page_items.sort(key=sorting)
-        if page_items:
-            pages_data.append({
-                "file": img_path.name,
-                "items": [{"type": t, "content": c} for _, t, c in page_items]
-            })
+            page_items.sort(key=sorting)
+            if page_items:
+                pages_data.append({
+                    "file": img_path.name,
+                    "items": [{"type": t, "content": c} for _, t, c in page_items]
+                })
 
     gc.collect()
     paddle.device.cuda.empty_cache()
