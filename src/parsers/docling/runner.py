@@ -1,4 +1,4 @@
-from common import merge_results
+from utils import merge_results
 from schemas import TableStructure
 import numpy as np, gc, torch
 from docling.document_converter import DocumentConverter, PdfFormatOption, ImageFormatOption

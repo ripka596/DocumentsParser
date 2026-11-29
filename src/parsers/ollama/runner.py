@@ -1,5 +1,5 @@
 import ollama, cv2
-from common import render_to_images, merge_results
+from utils import render_to_images, merge_results
 
 last_model = None
 
@@ -15,7 +15,7 @@ def unload():
         last_model = None
 
 
-def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct:Q8_0") -> dict:
+def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct:Q8_0", think: bool | None = None) -> dict:
     """Парсинг через VLM в ollama"""
     global last_model
     if last_model is not None and last_model != model:
@@ -37,7 +37,8 @@ def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct:Q8_0") -
         response = ollama.generate(
             model=model,
             prompt=prompt,
-            images=[buffer.tobytes()]
+            images=[buffer.tobytes()],
+            think=think
         )
 
         chunk_results.append((page_num, response["response"]))

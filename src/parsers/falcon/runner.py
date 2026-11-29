@@ -4,7 +4,7 @@ from PIL import Image
 from falcon_perception import OCR_MODEL_ID, load_and_prepare_model, setup_torch_config
 from falcon_perception.data import ImageProcessor, load_image
 from falcon_perception.paged_ocr_inference import OCRInferenceEngine
-from common import render_to_images, merge_results
+from utils import render_to_images, merge_results
 
 falcon_engine = None
 

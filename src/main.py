@@ -2,7 +2,7 @@ from fastapi import FastAPI, File, UploadFile, HTTPException, Query
 from typing import Literal
 import time, shutil, os, json, uvicorn
 from schemas import Metadata, ParseResponse
-from common import detect_lang, is_scanned_pdf, is_scanned_pptx
+from utils import detect_lang, is_scanned_pdf, is_scanned_pptx, start_vram_track, stop_vram_track, get_vram_mb
 
 from parsers.docling.runner import parse_with_docling, unload as unload_docling
 from parsers.paddle.PaddleOCR import parse_with_paddle, unload as unload_paddle
@@ -15,6 +15,7 @@ RESULTS_DIR = "results"
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
 app = FastAPI(title="Document Parsing Service")
+BASE_VRAM = get_vram_mb()
 
 SOURCE_MAP = {
             "pdf": "pdf_page",
@@ -34,25 +35,30 @@ UNLOADERS = {
     "teleocr": unload_teleocr
 }
 
-OLLAMA_MODEL = "Qwen3-VL-4B-Instruct:Q8_0"
+QWEN3VL = "Qwen3-VL-4B-Instruct:Q8_0"
+QWEN3_6_35B = "Qwen3.6-35B-A3B:UD-Q4_K_XL"
 
 def unload_all(exclude: str = None):
+    if exclude in ("qwen3-VL", "qwen3.6-35B"):
+        exclude = "ollama"
     for name, fn in UNLOADERS.items():
         if name != exclude:
             fn()
 
-        
+
 @app.post("/unload")
 def unload_models():
     """Выгрузка всех моделей"""
+    global BASE_VRAM
     unload_all()
+    BASE_VRAM = get_vram_mb()
     return {"status": "ok", "message": "Все модели выгружены из GPU"}
 
 
 @app.post("/parse", response_model=ParseResponse)
 def parse_document(
     file: UploadFile = File(...),
-    engine: Literal["auto", "docling", "paddle", "ollama", "falcon", "teleocr"] = Query(
+    engine: Literal["auto", "docling", "paddle", "falcon", "teleocr", "qwen3-VL", "qwen3.6-35B"] = Query(
         "auto",
         description="Выбор парсера: auto (автоматически)"
     ),
@@ -75,6 +81,7 @@ def parse_document(
         source_type = SOURCE_MAP.get(ext, "unknown")
         chosen_engine = engine
 
+        vram = start_vram_track()
         if chosen_engine == "auto":
             if ext in ["png", "jpg", "jpeg"] or (ext == "pdf" and is_scanned_pdf(temp_file_path)) or (ext == "pptx" and is_scanned_pptx(temp_file_path)):
                 chosen_engine = "paddle"
@@ -96,8 +103,11 @@ def parse_document(
             case "paddle":
                 parsed_data = parse_with_paddle(temp_file_path, lang=lang)
 
-            case "ollama":
-                parsed_data = parse_with_ollama(temp_file_path, model=OLLAMA_MODEL)
+            case "qwen3-VL":
+                parsed_data = parse_with_ollama(temp_file_path, model=QWEN3VL)
+
+            case "qwen3.6-35B":
+                parsed_data = parse_with_ollama(temp_file_path, model=QWEN3_6_35B, think=False)
 
             case "falcon":
                 parsed_data = parse_with_falcon(temp_file_path)
@@ -114,6 +124,7 @@ def parse_document(
         json_save_path = os.path.join(sub_dir,  f"{base_name}_{chosen_engine}.json")
         md_save_path = os.path.join(sub_dir, f"{base_name}_{chosen_engine}.md")
 
+        peak_vram_mb = max(0, stop_vram_track(vram) - BASE_VRAM)
         response = ParseResponse(
             markdown=parsed_data["markdown"],
             pages=parsed_data["pages"],
@@ -125,6 +136,7 @@ def parse_document(
                 language=final_lang,
                 latency_sec=latency,
                 pages_count=len(parsed_data["pages"]),
+                peak_vram_mb=f"{peak_vram_mb} MB",
                 saved_to=json_save_path
             )
         )

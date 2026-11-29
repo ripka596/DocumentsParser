@@ -8,6 +8,7 @@ class Metadata(BaseModel):
     language: str
     latency_sec: float
     page_count: int = 1
+    peak_vram_mb: str
     saved_to: Optional[str] = None
 
 class TableStructure(BaseModel):

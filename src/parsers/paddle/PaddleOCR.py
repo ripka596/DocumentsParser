@@ -1,6 +1,6 @@
 import json, shutil, cv2
 from pathlib import Path
-from common import render_to_images, htmlTable_to_markdown, merge_results
+from utils import render_to_images, htmlTable_to_markdown, merge_results
 from parsers.worker import get_parser_process, unload_parser
 
 BASE_DIR = Path(__file__).resolve().parent

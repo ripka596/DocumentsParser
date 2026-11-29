@@ -1,6 +1,6 @@
 import json, shutil, cv2, re
 from pathlib import Path
-from common import render_to_images, merge_results
+from utils import render_to_images, merge_results
 from parsers.worker import get_parser_process, unload_parser
 
 TELEOCR_DIR = Path.home() / "TeleOCR"
@@ -15,7 +15,7 @@ def unload():
 
 def parse_with_teleocr(filepath: str, layout_mode: str = "Detection") -> dict:
     """Парсинг через TeleOCR ("Detection" or "Segmentation")"""
-    pages = render_to_images(filepath)
+    pages = render_to_images(filepath, max_width=1800, min_width=1600)
     temp_in = Path("temp_teleocr_in").resolve()
     temp_out = Path("temp_teleocr_out").resolve()
     temp_in.mkdir(exist_ok=True)
@@ -25,7 +25,7 @@ def parse_with_teleocr(filepath: str, layout_mode: str = "Detection") -> dict:
     try:
         for i, (page_num, img) in enumerate(pages, start=1):
             img_path = temp_in / f"p{page_num:04d}_{i:04d}.png"
-            cv2.imwrite(str(img_path), pages[i])
+            cv2.imwrite(str(img_path), img)
 
         proc = get_parser_process("teleocr", TELEOCR_PYTHON, RUNNER_PATH, cwd=TELEOCR_DIR)
         task = {

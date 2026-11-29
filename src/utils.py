@@ -234,3 +234,45 @@ def merge_results(results: list, parse_html: bool=True, parsed_tables: list = No
         "pages": pages,
         "tables": tables
     }        
+
+
+def get_vram_mb() -> int:
+    """Текущая занятая видеопамять"""
+    import pynvml
+    
+    pynvml.nvmlInit()
+    GPU = pynvml.nvmlDeviceGetHandleByIndex(0)
+    used = pynvml.nvmlDeviceGetMemoryInfo(GPU).used // (1024 ** 2)
+    pynvml.nvmlShutdown()
+    return used
+
+
+
+def start_vram_track(interval: float=0.1) -> dict:
+    """Трек отслеживания пика потребления видеопамяти"""
+    import threading, pynvml
+
+    pynvml.nvmlInit()
+    GPU = pynvml.nvmlDeviceGetHandleByIndex(0)
+
+    state = {"peak": 0, "stop": threading.Event()}
+
+    def poll():
+        while True:
+            used = pynvml.nvmlDeviceGetMemoryInfo(GPU).used // (1024 ** 2)
+            state["peak"] = max(state["peak"], used)
+            if state["stop"].wait(interval):
+                break
+
+    state["thread"] = threading.Thread(target=poll, daemon=True)
+    state["thread"].start()
+    return state
+
+def stop_vram_track(state: dict) -> int:
+    """Остановка подсчета видеопамяти и фиксация"""
+    import pynvml
+
+    state["stop"].set()
+    state["thread"].join(timeout=2)
+    pynvml.nvmlShutdown()
+    return state["peak"]
