@@ -59,14 +59,7 @@ def parse_with_docling(file_path: str) -> dict:
             cells = df.values.tolist()
             tables_data.append(TableStructure(headers=headers, cells=cells))
 
-    chunk_results = []
-    if result.document.pages:
-        try:
-            for page_num in sorted(result.document.pages):
-                chunk_results.append((page_num, result.document.export_to_markdown()))
-        except TypeError:
-            chunk_results.append((1, result.document.export_to_markdown()))
-    else: 
-        chunk_results.append((1, result.document.export_to_markdown()))
+    full_md = result.document.export_to_markdown(page_break_placeholder="<!-- page_break -->")
+    chunk_results = [(i, p) for i, p in enumerate(full_md.split("<!-- page_break -->"), start=1)]
 
     return merge_results(chunk_results, parse_html=False, parsed_tables=tables_data)
