@@ -162,8 +162,14 @@ def htmlTable_to_markdown(table: str) -> dict:
         if list(df.columns) == list(range(len(df.columns))) and not df.empty:
             headers = df.iloc[0].tolist()
             cells = df.iloc[1:].values.tolist()
+        elif isinstance(df.columns, pd.MultiIndex):
+            levels = []
+            for lvl in range(df.columns.nlevels):
+                levels.append(["" if str(v).startswith("Unnamed:") else str(v) for v in df.columns.get_level_values(lvl)])
+            headers = levels[0]
+            cells = levels[1:] + df.values.tolist()
         else:
-            headers = [str(col) for col in df.columns]
+            headers = ["" if str(col).startswith("Unnamed:") else str(col) for col in df.columns]
             cells = df.values.tolist()
 
         headers = [h.replace("\n", " ").replace("|", "/").strip() for h in headers]

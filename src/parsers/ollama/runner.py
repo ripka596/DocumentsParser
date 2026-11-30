@@ -25,8 +25,9 @@ def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct:Q8_0", t
     
     pages = render_to_images(filepath, max_width=1280)
     prompt = (
-    "Извлеки весь текст и таблицы с изображения в Markdown: таблицы оформляй с | по краям и одинаковым числом столбцов в каждой строке (пустые ячейки пиши как | |). "
-    "Сохраняй исходный язык, ничего не придумывай, не добавляй комментариев и не оборачивай ответ в ```."
+    "Перепиши весь текст с изображения в Markdown, а все таблицы — в виде HTML-тегов <table>...</table>. "
+    "(каждую таблицу в отдельный тег <table>, пустые ячейки пиши как <td></td>). "
+    "Сохраняй исходный язык и точные значения, выводи только содержимое документа без пояснений и без ```."
     )
     
     def parse_page(item):
@@ -40,7 +41,7 @@ def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct:Q8_0", t
                     options={
                         "num_predict": 4096,
                         "num_ctx": 8192,
-                        "repeat_penalty": 1.1
+                        "temperature": 0.2
                     }
                 )
         return (page_num, response["response"])

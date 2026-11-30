@@ -6,10 +6,10 @@ DOCS = Path("benchmark_materials")
 ENGINES = {
     #"docling", 
     #"paddle", 
-    #"falcon", 
+    "falcon", 
     #"teleocr", 
-    "qwen3-VL",
-    "qwen3.6-35B"
+    #"qwen3-VL",
+    #"qwen3.6-35B"
 }
 WARMUP_RUNS = 5
 WARMUP_FILE = Path("benchmark_materials/pdf/table.pdf")

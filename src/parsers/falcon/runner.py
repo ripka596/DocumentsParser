@@ -25,9 +25,9 @@ def get_engine() -> OCRInferenceEngine:
                 model,
                 tokenizer,
                 image_processor,
-                n_pages=128,
+                n_pages=512,
                 capture_cudagraph=True,
-                kernel_options=kernel_options,
+                kernel_options=kernel_options
             )
     return falcon_engine
 
@@ -44,32 +44,28 @@ def unload():
 
 
 @torch.inference_mode()
-def parse_with_falcon(filepath: str, use_layout: bool=False, batch_size: int = 8) -> dict:
+def parse_with_falcon(filepath: str, use_layout: bool=False) -> dict:
     """Парсинг через FalconOCR"""
     engine = get_engine()
-    pages = render_to_images(filepath, max_width=1536)
+    pages = render_to_images(filepath, max_width=1280)
 
     page_nums = [page_num for page_num, _ in pages]
     pil_images = [Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)) for _, img in pages]
+    if not pil_images:
+        return merge_results([])
 
-    chunk_results = []
-    for i in range(0, len(pil_images), batch_size):
-        batch_images = pil_images[i: i+batch_size]
-        batch_pages = page_nums[i:i+batch_size]
-        t0 = time.perf_counter()
+    t0 = time.perf_counter()
 
-        if use_layout:
-            results = engine.generate_with_layout(images=batch_images, use_tqdm=True)
-            for page_num, elements in zip(batch_pages, results):
-                text = "\n".join(e["text"] for e in elements if e["text"]).strip()
-                chunk_results.append((page_num, text))
+    if use_layout:
+        results = engine.generate_with_layout(images=pil_images, max_new_tokens=3072, use_tqdm=True, max_image_size=1280, print_stats=True)
+        chunk_results = [
+            (page_num, "\n".join(e["text"] for e in elements if e["text"]).strip())
+            for page_num, elements in zip(page_nums, results)
+        ]
 
-        else:
-            texts = engine.generate_plain(images=batch_images, use_tqdm=True)
-            for page_num, text in zip(batch_pages, texts):
-                chunk_results.append((page_num, text or ""))
+    else:
+        texts = engine.generate_plain(images=pil_images, use_tqdm=True, max_new_tokens=3072, max_image_size=1280, print_stats=True)
+        chunk_results = [(page_num, text or "") for page_num, text in zip(page_nums, texts)]
 
-        dt = time.perf_counter() - t0
-        print(f"FalconOCR: Батч {i+1}-{i+len(batch_images)}/{len(pil_images)} готов за {dt:.1f} сек", flush=True)
-
+    print(f"FalconOCR: {len(pil_images)} стр. за {time.perf_counter() - t0:.1f} сек", flush=True)
     return merge_results(chunk_results)

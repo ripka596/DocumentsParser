@@ -90,9 +90,13 @@ def parse_document(
 
         unload_all(exclude=chosen_engine) 
 
+        base_name = os.path.splitext(file.filename)[0]
+        sub_dir = os.path.join(RESULTS_DIR, source_type)
+        images_dir = os.path.join(sub_dir, f"{base_name}_images")
+
         match chosen_engine:
             case "docling":
-                parsed_data = parse_with_docling(temp_file_path)
+                parsed_data = parse_with_docling(temp_file_path, images_dir=images_dir)
             
                 if engine == "auto" and ext in ["pdf", "pptx"] and len(parsed_data["markdown"].strip()) < 100: 
                     print("Docling не нашёл текста, проверка через PaddleOCR")
@@ -118,8 +122,6 @@ def parse_document(
         final_lang = detect_lang(parsed_data["markdown"]) if lang == "auto" else lang
         latency = round(time.perf_counter() - start_time, 3)
 
-        base_name = os.path.splitext(file.filename)[0]
-        sub_dir = os.path.join(RESULTS_DIR, source_type)
         os.makedirs(sub_dir, exist_ok=True)
         json_save_path = os.path.join(sub_dir,  f"{base_name}_{chosen_engine}.json")
         md_save_path = os.path.join(sub_dir, f"{base_name}_{chosen_engine}.md")
