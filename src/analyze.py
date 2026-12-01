@@ -28,23 +28,26 @@ for path in sorted(RESULTS_DIR.rglob("*.json")):
         "chars": len(markdown),
         "tables": tables_count,
         "has_tables": has_tables,
-        "pages": max(1, metadata.get("pages_count", 1)),
+        "pages": max(1, len(data.get("pages", [])) or metadata.get("pages_count") or 1),
         "sec": metadata["latency_sec"],
         "vram": vram
     }
 
 lines = [
     "## По движкам\n",
-    "| Движок | Файлов | Ср. сек/стр | Всего сек | Пик VRAM (МБ) |",
-    "| --- | --- | --- | --- | --- |",
+    "| Движок | Файлов | Медиана сек на файл| Ср. Стр/сек | Всего сек | Пик VRAM (МБ) |",
+    "| --- | --- | --- | --- | --- | --- |",
 ]
 
 for engine in engines:
-    rows = [row[engine] for row in stats.values() if engine in row]
+    rows = [row[engine] for row in stats.values() if engine in row and row[engine]["chars"] > 100]
+    if not rows:
+        continue
     total_sec = round(sum(v["sec"] for v in rows), 1)
-    avg_spp = round(sum(v["sec"] / v["pages"] for v in rows) / len(rows), 2)
+    med_fps = round(median([v["sec"] for v in rows]), 2)
+    pps = round(sum(v["pages"] for v in rows) / total_sec, 2) if total_sec else 0
     peak_vram = max(v["vram"] for v in rows)
-    lines.append(f"| {engine} | {len(rows)} | {avg_spp} | {total_sec} | {peak_vram} |")
+    lines.append(f"| {engine} | {len(rows)} | {med_fps} | {pps} | {total_sec} | {peak_vram} |")
 
 lines += [
     "\n## По файлам\n",
@@ -59,8 +62,8 @@ for fname in sorted(stats):
     any_tables = any(v["has_tables"] for v in vals)
 
     cells = []
-    for eng in engines:
-        v = row.get(eng)
+    for engine in engines:
+        v = row.get(engine)
         if not v:
             cells.append("-")
             continue

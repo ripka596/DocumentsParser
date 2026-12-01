@@ -27,13 +27,17 @@ def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct:Q8_0", t
     prompt = (
     "Перепиши весь текст с изображения в Markdown, а все таблицы — в виде HTML-тегов <table>...</table>. "
     "(каждую таблицу в отдельный тег <table>, пустые ячейки пиши как <td></td>). "
-    "Сохраняй исходный язык и точные значения, выводи только содержимое документа без пояснений и без ```."
+    "Сохраняй исходный язык и точные значения, выводи только содержимое документа без пояснений и без тегов markdown и html."
     )
     
     def parse_page(item):
         page_num, img = item
         _, buffer = cv2.imencode(".png", img)
-        response = ollama.generate(
+
+        last_err = ""
+        for temp, rep in ((0.2, 1.1), (0.6, 1.25)):
+            try:
+                response = ollama.generate(
                     model=model,
                     prompt=prompt,
                     images=[buffer.tobytes()],
@@ -41,10 +45,17 @@ def parse_with_ollama(filepath: str, model: str = "Qwen3-VL-4B-Instruct:Q8_0", t
                     options={
                         "num_predict": 4096,
                         "num_ctx": 8192,
-                        "temperature": 0.2
+                        "temperature": temp,
+                        "repeat_penalty": rep
                     }
                 )
-        return (page_num, response["response"])
+                return (page_num, response["response"])
+            
+            except ollama.ResponseError as e:
+                last_err = str(e)
+                print(f"Ollama стр {page_num} (temp={temp}): {e}", flush=True)
+        
+        return (page_num, f"[ОШИБКА ПАРСИНГА СТРАНИЦЫ {page_num}: {last_err}]")
     
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         chunk_results = list(pool.map(parse_page, pages))

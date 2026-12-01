@@ -83,7 +83,7 @@ def prepare_images(img: np.ndarray, max_width: int=0, min_width: int=0) -> list:
         img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_LANCZOS4)
 
     h, w = img.shape[:2]
-    step = int(w*0.8)
+    step = int(w*1.3)
     if h <= int(w*1.5):
         return [img]
 
@@ -157,6 +157,7 @@ def render_to_images(file_path: str, max_width: int=2000, min_width: int=0) -> l
 def htmlTable_to_markdown(table: str) -> dict:
     """Конвертация HTML таблицы в markdown"""
     try:
+        table = re.sub(r"<br\s*/?>", " ", table, flags=re.IGNORECASE)
         df = pd.read_html(StringIO(table))[0].fillna("").astype(str)
 
         if list(df.columns) == list(range(len(df.columns))) and not df.empty:
@@ -199,7 +200,7 @@ def htmlTable_to_markdown(table: str) -> dict:
 def extract_html(text: str) -> dict:
     """Поиск всех таблиц html и конвертация их в md"""
     tables_data = []
-    html_tables = re.findall(r"<table.*?>.*?</table>", text, flags=re.IGNORECASE | re.DOTALL)
+    html_tables = re.findall(r"<table\b[^>]*>(?:(?!<table\b).)*?</table>", text, flags=re.IGNORECASE | re.DOTALL,)
 
     for html_str in html_tables:
         parsed = htmlTable_to_markdown(html_str)

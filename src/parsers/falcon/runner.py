@@ -57,14 +57,15 @@ def parse_with_falcon(filepath: str, use_layout: bool=False) -> dict:
     t0 = time.perf_counter()
 
     if use_layout:
-        results = engine.generate_with_layout(images=pil_images, max_new_tokens=3072, use_tqdm=True, max_image_size=1280, print_stats=True)
+        results = engine.generate_with_layout(images=pil_images, max_new_tokens=3072, use_tqdm=True, max_image_size=1280)
         chunk_results = [
             (page_num, "\n".join(e["text"] for e in elements if e["text"]).strip())
             for page_num, elements in zip(page_nums, results)
         ]
 
     else:
-        texts = engine.generate_plain(images=pil_images, use_tqdm=True, max_new_tokens=3072, max_image_size=1280, print_stats=True)
+        texts = engine.generate_plain(images=pil_images, use_tqdm=True, max_new_tokens=3072, max_image_size=1280)
+        print("FALCON CHUNKS:", [len(t or "") for t in texts], "SUM:", sum(len(t or "") for t in texts), flush=True)
         chunk_results = [(page_num, text or "") for page_num, text in zip(page_nums, texts)]
 
     print(f"FalconOCR: {len(pil_images)} стр. за {time.perf_counter() - t0:.1f} сек", flush=True)

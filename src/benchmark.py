@@ -6,8 +6,8 @@ DOCS = Path("benchmark_materials")
 ENGINES = {
     #"docling", 
     #"paddle", 
-    "falcon", 
-    #"teleocr", 
+    #"falcon", 
+    "teleocr", 
     #"qwen3-VL",
     #"qwen3.6-35B"
 }
@@ -18,6 +18,7 @@ stats = {}
 
 with httpx.Client(timeout=1800) as client:
     for engine in ENGINES:
+        client.post(f"{API}/unload")
         for _ in range(WARMUP_RUNS):
             with open(WARMUP_FILE, "rb") as f:
                 client.post(f"{API}/parse", params={"engine": engine}, files={"file": (WARMUP_FILE.name, f)})
@@ -27,15 +28,5 @@ with httpx.Client(timeout=1800) as client:
                 continue
             with open(doc, "rb") as f:
                 result = client.post(f"{API}/parse", params={"engine": engine}, files={"file": (doc.name, f)})
-            if result.status_code == 400:
-                continue
-            if result.status_code != 200:
-                stats.setdefault(doc.name, {})[engine] = f"Ошибка {result.status_code}"
-                continue
-
-            data = result.json()
-            metadata = data["metadata"]
-            info = (len(data["markdown"].strip()), len(data["tables_structure"]), metadata["latency_sec"], metadata["peak_vram_mb"])
-            stats.setdefault(doc.name, {})[engine] = info
 
     client.post(f"{API}/unload")
