@@ -28,7 +28,7 @@ for path in sorted(RESULTS_DIR.rglob("*.json")):
         "chars": len(markdown),
         "tables": tables_count,
         "has_tables": has_tables,
-        "pages": max(1, len(data.get("pages", [])) or metadata.get("pages_count") or 1),
+        "pages": max(1, metadata.get("pages_count")),
         "sec": metadata["latency_sec"],
         "vram": vram
     }

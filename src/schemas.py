@@ -7,7 +7,7 @@ class Metadata(BaseModel):
     engine_used: str
     language: str
     latency_sec: float
-    page_count: int = 1
+    pages_count: int = 1
     peak_vram_mb: str
     saved_to: Optional[str] = None
 

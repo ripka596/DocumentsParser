@@ -1,22 +1,27 @@
 import json, random, cv2, ollama
+from loguru import logger
+from typing_extensions import Literal
 from pathlib import Path
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from utils import render_to_images
+
+logger.add("benchmark/logs/judge_{time:YYYYMMDD_HHmmss}.log", encoding="utf-8")
 
 MODEL = "gemma4:26b-a4b-it-qat"
 
+ScoreVal = Literal[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
 class VariantScore(BaseModel):
     variant: str
-    score: float = Field(ge=1, le=10)
+    score: list[ScoreVal] = Field(min_length=3, max_length=3)
 
 
 class JudgeOutput(BaseModel):
     results: list[VariantScore]
-    comment: str = ""
+    comment: str = Field(min_length=5)
 
 
-orig_files = {p.name: p for p in Path("test_docs").rglob("*") if p.is_file()}
+orig_files = {p.name: p for p in Path("benchmark_materials").rglob("*") if p.is_file()}
 docs = {}
 for p in sorted(Path("results").rglob("*.json")):
     d = json.loads(p.read_text(encoding="utf-8"))
@@ -27,6 +32,8 @@ scores = {}
 details = []
 
 for fname, eng_map in sorted(docs.items()):
+    if fname != "2611.20440v1.pdf":
+        continue
     if len(eng_map) < 2 or fname not in orig_files:
         continue
 
@@ -37,6 +44,8 @@ for fname, eng_map in sorted(docs.items()):
             page_imgs[pnum] = buf.tobytes()
 
     for pnum, img_bytes in sorted(page_imgs.items()):
+        if pnum not in [16, 17]:
+            continue
         texts = {}
         for eng, d in eng_map.items():
             pg_map = {pg["page_number"]: pg["markdown"].strip() for pg in d.get("pages", [])}
@@ -54,14 +63,17 @@ for fname, eng_map in sorted(docs.items()):
 
         res = ollama.generate(
             model=MODEL,
-            system="Сравни изображение страницы с вариантами распознавания и оцени каждый от 1 до 10 (текст, цифры, таблицы). Краткий comment на русском.",
+            system="Сравни изображение страницы с вариантами распознавания. Для каждого варианта верни ровно 3 оценки от 0 до 10 в массиве score: [текст, цифры, таблицы]. В поле comment верни краткий комментарий на русском.",
             prompt="\n\n".join(blocks),
             images=[img_bytes],
             format=JudgeOutput.model_json_schema(),
-            options={"num_ctx": 16384, "num_predict": 4096, "temperature": 0.2},
+            options={"num_ctx": 32768, "num_predict": 8192, "temperature": 0.1, "repeat_penalty": 1.15},
         )
-
-        parsed = JudgeOutput.model_validate_json(res["response"])
+        try:
+            parsed = JudgeOutput.model_validate_json(res["response"])
+        except ValidationError as e:
+            logger.error(f"Ошибка валидации на {fname} стр. {pnum}: {e}")
+            continue
 
         mapped = {labels[x.variant.strip().upper()]: x.score for x in parsed.results if x.variant.strip().upper() in labels}
         for eng, sc in mapped.items():
@@ -69,13 +81,18 @@ for fname, eng_map in sorted(docs.items()):
 
         line = f"- **{fname} (стр. {pnum})**: {mapped} — {parsed.comment}"
         details.append(line)
-        print(line, flush=True)
+        logger.info(line)
 
 ollama.generate(model=MODEL, keep_alive=0)
 
-lines = ["| Движок | Страниц | Ср. балл |", "| --- | --- | --- |"]
+lines = [
+    "| Движок | Страниц | Текст | Цифры | Таблицы | Ср. балл |",
+    "| --- | --- | --- | --- | --- | --- |",
+]
 for eng, vals in scores.items():
-    lines.append(f"| {eng} | {len(vals)} | {round(sum(vals) / len(vals), 2)} |")
+    t_avg, n_avg, tbl_avg = (round(sum(col) / len(vals), 2) for col in zip(*vals))
+    total_avg = round((t_avg + n_avg + tbl_avg) / 3, 2)
+    lines.append(f"| {eng} | {len(vals)} | {t_avg} | {n_avg} | {tbl_avg} | {total_avg} |")
 
 report = "\n".join(lines) + "\n\n## Детали\n\n" + "\n".join(details)
-Path("results/judge_report.md").write_text(report, encoding="utf-8")
+Path("benchmark/judge_report.md").write_text(report, encoding="utf-8")
