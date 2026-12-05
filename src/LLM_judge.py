@@ -32,8 +32,6 @@ scores = {}
 details = []
 
 for fname, eng_map in sorted(docs.items()):
-    if fname != "2611.20440v1.pdf":
-        continue
     if len(eng_map) < 2 or fname not in orig_files:
         continue
 
@@ -44,8 +42,6 @@ for fname, eng_map in sorted(docs.items()):
             page_imgs[pnum] = buf.tobytes()
 
     for pnum, img_bytes in sorted(page_imgs.items()):
-        if pnum not in [16, 17]:
-            continue
         texts = {}
         for eng, d in eng_map.items():
             pg_map = {pg["page_number"]: pg["markdown"].strip() for pg in d.get("pages", [])}

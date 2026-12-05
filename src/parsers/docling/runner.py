@@ -20,6 +20,7 @@ def get_converter() -> DocumentConverter:
         pipeline_options.generate_picture_images = True
         pipeline_options.images_scale = 2.0
         pipeline_options.do_ocr = False
+        #pipeline_options.do_formula_enrichment = True
         pipeline_options.do_table_structure = True
         pipeline_options.accelerator_options = AcceleratorOptions(device=AcceleratorDevice.CUDA)
         pipeline_options.ocr_options = EasyOcrOptions(lang=["ru", "en"])
