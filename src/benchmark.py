@@ -4,12 +4,13 @@ from pathlib import Path
 API = "http://127.0.0.1:8000"
 DOCS = Path("benchmark_materials")
 ENGINES = {
-    "docling", 
-    "paddle", 
-    "falcon", 
-    "teleocr", 
-    "qwen3-VL",
-    "qwen3.6-35B"
+    #"docling", 
+    #"paddle", 
+    #"falcon", 
+    #"teleocr", 
+    #"qwen3-VL",
+    #"qwen3.6-35B",
+    "qwen4-35B"
 }
 WARMUP_RUNS = 5
 WARMUP_FILE = Path("benchmark_materials/pdf/table.pdf")

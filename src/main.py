@@ -37,9 +37,10 @@ UNLOADERS = {
 
 QWEN3VL = "Qwen3-VL-4B-Instruct:Q8_0"
 QWEN3_6_35B = "Qwen3.6-35B-A3B:UD-Q4_K_XL"
+QWEN4_35B = "qwen4-35B-A3B:UD-Q4_K_XL"
 
 def unload_all(exclude: str = None):
-    if exclude in ("qwen3-VL", "qwen3.6-35B"):
+    if exclude in ("qwen3-VL", "qwen3.6-35B", "qwen4-35B"):
         exclude = "ollama"
     for name, fn in UNLOADERS.items():
         if name != exclude:
@@ -58,7 +59,7 @@ def unload_models():
 @app.post("/parse", response_model=ParseResponse)
 def parse_document(
     file: UploadFile = File(...),
-    engine: Literal["auto", "docling", "paddle", "falcon", "teleocr", "qwen3-VL", "qwen3.6-35B"] = Query(
+    engine: Literal["auto", "docling", "paddle", "falcon", "teleocr", "qwen3-VL", "qwen3.6-35B", "qwen4-35B"] = Query(
         "auto",
         description="Выбор парсера: auto (автоматически)"
     ),
@@ -112,6 +113,9 @@ def parse_document(
 
             case "qwen3.6-35B":
                 parsed_data = parse_with_ollama(temp_file_path, model=QWEN3_6_35B, think=False)
+
+            case "qwen4-35B":
+                parsed_data = parse_with_ollama(temp_file_path, model=QWEN4_35B, think=False)
 
             case "falcon":
                 parsed_data = parse_with_falcon(temp_file_path)
