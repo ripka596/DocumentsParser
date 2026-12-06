@@ -102,8 +102,8 @@ def parse_document(
                 if engine == "auto" and ext in ["pdf", "pptx"] and len(parsed_data["markdown"].strip()) < 100: 
                     print("Docling не нашёл текста, проверка через PaddleOCR")
                     unload_docling()
-                    parsed_data = parse_with_paddle(temp_file_path, lang=lang)
-                    chosen_engine = "paddle"
+                    parsed_data = parse_with_falcon(temp_file_path)
+                    chosen_engine = "falcon"
 
             case "paddle":
                 parsed_data = parse_with_paddle(temp_file_path, lang=lang)
