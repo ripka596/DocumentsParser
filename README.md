@@ -70,6 +70,10 @@ Swagger UI доступен по адресу `http://127.0.0.1:8000/docs`.
 - `src/schemas.py` - Pydantic-схемы
 - `src/utils.py` - Вспомогательные инструменты
 - `src/parsers/` - Раннеры движков (`docling`, `falcon`, `paddle`, `teleocr`, `ollama`)
+- `src/benchmark.py` - Бенчмарк
+- `src/analyze.py` - Оценка результатов бенчмарка
+- `src/slicer.py` - Подготовка файлов постранично для сравнения
+- `src/LLM_judge` - Оценка результатов через Gemma4
 - `results/` - Сохранённые результаты (`.json`, `.md`)
 
 ## 🧮 Бенчмарк
