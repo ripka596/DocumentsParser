@@ -5,7 +5,7 @@ from utils import render_to_images
 out = Path("benchmark/pages")
 
 for f in sorted(Path("benchmark_materials").rglob("*")):
-    if f.is_file() and ":" not in f.name:
+    if f.is_file():
         doc_dir = out / f.name
         doc_dir.mkdir(parents=True, exist_ok=True)
         try:
